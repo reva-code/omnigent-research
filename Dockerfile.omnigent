@@ -1,0 +1,53 @@
+# Omnigent itself (server + runner) — the part that spawns real Claude Code
+# processes. Kept separate from dashboard/Dockerfile (that one only needs
+# Python; this one also needs Node.js + the Claude Code CLI, and is a much
+# bigger image as a result).
+FROM python:3.12-slim
+
+# Node.js (for the Claude Code CLI) + curl for the NodeSource setup script.
+RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg ca-certificates && \
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
+    apt-get install -y --no-install-recommends nodejs && \
+    rm -rf /var/lib/apt/lists/*
+
+# Claude Code CLI — this is what Omnigent's runner actually spawns as a
+# subprocess for each agent session.
+RUN npm install -g @anthropic-ai/claude-code
+
+# Omnigent itself, pinned to the exact version this whole project has been
+# built and tested against. --pre is needed because one of its own
+# dependencies (opentelemetry-instrumentation-fastapi) has never published a
+# non-beta release — pip's resolver excludes pre-releases by default even
+# though every version ever published for that package is one, which
+# otherwise fails with "no matching distribution" despite versions clearly
+# being listed as available.
+RUN pip install --no-cache-dir --pre omnigent==0.7.0
+
+# Dependencies for the researcher's search.py/fetch.py scripts, so whatever
+# python3 the container's shell resolves to already has them — sidesteps
+# the "which python3 has ddgs installed" chaos this project hit on the Mac,
+# where multiple python3 installs led to the researcher discovering by
+# trial and error which one actually worked.
+RUN pip install --no-cache-dir ddgs requests beautifulsoup4
+
+WORKDIR /app
+COPY config.yaml .
+COPY agents/ ./agents/
+COPY skills/ ./skills/
+
+# The researcher's prompt hardcodes an absolute Mac path
+# (/Users/nehagaba/omnigent-research/...) for its search/fetch scripts —
+# necessary because an earlier investigation proved os_env's cwd can't be
+# relied on for a nested sub-agent (Omnigent silently ignores an override).
+# That same config.yaml is also what the local Mac deployment uses, so it
+# can't just be edited permanently — rewritten here, at build time, to the
+# path this Dockerfile actually copies the project to (/app), instead of
+# maintaining two divergent copies of the same file.
+RUN sed -i 's#/Users/nehagaba/omnigent-research#/app#g' agents/researcher/config.yaml
+
+EXPOSE 6767
+
+# --host 0.0.0.0: same reasoning as dashboard/server.py's DASHBOARD_HOST fix
+# — 127.0.0.1 inside a container only accepts connections from within that
+# same container, not from other pods or kubelet's probes.
+CMD ["omni", "server", "--host", "0.0.0.0", "--port", "6767"]

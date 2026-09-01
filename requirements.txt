@@ -1,0 +1,9 @@
+# Used by agents/researcher/scripts/{search,fetch}.py, run via the
+# researcher sub-agent's shell (whatever python3 that shell resolves to).
+ddgs
+requests
+beautifulsoup4
+
+# Used by dashboard/server.py (Langfuse tracing + .env loading).
+langfuse>=4.0.0,<5
+python-dotenv>=1.0.0,<2

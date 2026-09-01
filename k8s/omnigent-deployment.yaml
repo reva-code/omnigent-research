@@ -1,0 +1,76 @@
+# Omnigent itself — server AND runner, both in this one pod. This is what
+# actually spawns real Claude Code processes, authenticated via
+# CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) — uses whoever's real
+# Claude subscription is in that deployment's own .env, not a shared
+# pay-per-token API key.
+#
+# Don't apply this file directly — substitute ${OMNIGENT_IMAGE} first (see
+# ../deploy.sh and ../README.md):
+#   export OMNIGENT_IMAGE=your-registry/omnigent-server:latest
+#   envsubst < omnigent-deployment.yaml | kubectl apply -f -
+#
+# Secret setup (same langfuse-creds Secret as the dashboard, now also
+# carrying CLAUDE_CODE_OAUTH_TOKEN + the bootstrap admin credentials, all
+# from YOUR OWN filled-in .env — see ../.env.example):
+#   kubectl create secret generic langfuse-creds --from-env-file=../.env -n omnigent-research
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: omnigent-server
+  namespace: omnigent-research
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # only one instance should ever own the sqlite file on the PVC
+  selector:
+    matchLabels:
+      app: omnigent-server
+  template:
+    metadata:
+      labels:
+        app: omnigent-server
+    spec:
+      containers:
+        - name: omnigent
+          image: ${OMNIGENT_IMAGE}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 6767
+          env:
+            - name: OMNIGENT_AUTH_PROVIDER
+              value: "accounts"
+          envFrom:
+            - secretRef:
+                name: langfuse-creds # also carries CLAUDE_CODE_OAUTH_TOKEN + OMNIGENT_ACCOUNTS_INIT_ADMIN_*
+          volumeMounts:
+            - name: omnigent-data
+              mountPath: /root/.omnigent
+          readinessProbe:
+            httpGet:
+              path: /health # unauthenticated on purpose — kubelet's httpGet probe
+              port: 6767    # only treats 2xx/3xx as success, so /v1/sessions's 401
+            initialDelaySeconds: 5   # would have been a permanent readiness FAILURE,
+            periodSeconds: 5         # not the "healthy enough" signal a first draft
+          livenessProbe:             # of this manifest assumed — caught before deploying.
+            httpGet:
+              path: /health
+              port: 6767
+            initialDelaySeconds: 10
+            periodSeconds: 15
+      volumes:
+        - name: omnigent-data
+          persistentVolumeClaim:
+            claimName: omnigent-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: omnigent-data
+  namespace: omnigent-research
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

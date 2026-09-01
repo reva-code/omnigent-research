@@ -1,0 +1,45 @@
+# Grants the dashboard pod permission to `kubectl exec` into pods in this
+# namespace — needed so a teammate hitting the dashboard's "start research"
+# form can trigger a run without ever getting kubectl/cluster access
+# themselves; the dashboard does the exec on their behalf, server-side.
+#
+# Scoping note, stated plainly rather than overclaiming: this is scoped to
+# the `omnigent-research` NAMESPACE (which only ever holds these 2 pods),
+# not to the omnigent-server pod by exact name. RBAC's `resourceNames` field
+# *can* restrict a Role to one specific pod name, but omnigent-server's pod
+# name changes on every redeploy/restart (it's a Deployment, not a
+# StatefulSet, so no stable name to pin) — pinning it would silently break
+# the next time that pod restarts. Namespace-scoping instead of pod-name-
+# scoping was the deliberate tradeoff here, not an oversight.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dashboard-sa
+  namespace: omnigent-research
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dashboard-exec-role
+  namespace: omnigent-research
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"] # to find omnigent-server's current pod name
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"] # to actually exec `omni run` inside it
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dashboard-exec-binding
+  namespace: omnigent-research
+subjects:
+  - kind: ServiceAccount
+    name: dashboard-sa
+    namespace: omnigent-research
+roleRef:
+  kind: Role
+  name: dashboard-exec-role
+  apiGroup: rbac.authorization.k8s.io

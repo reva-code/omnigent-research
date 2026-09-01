@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: omnigent-server
+  namespace: omnigent-research
+spec:
+  # ClusterIP — only reachable from inside the cluster (the dashboard pod).
+  # Not exposed outside yet, unlike the dashboard's NodePort — triggering
+  # runs is still done via `docker exec` / a terminal inside the pod for
+  # now, not from teammates' own machines. Extending this to a NodePort so
+  # teammates can point their own `omni` CLI at it is a natural next step,
+  # not done here.
+  type: ClusterIP
+  selector:
+    app: omnigent-server
+  ports:
+    - port: 6767
+      targetPort: 6767

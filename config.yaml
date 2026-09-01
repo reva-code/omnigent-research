@@ -1,0 +1,68 @@
+# Native Omnigent multi-agent research orchestrator.
+#
+# Originally built alongside a subprocess-based pipeline (workflow-system's
+# main.py, which shells out to `claude -p` for the researcher and critic —
+# invisible to Omnigent's own session tracking) as a standalone sibling
+# project, then split out here since it shares no code with it. This bundle
+# declares researcher and critic as real sub-agents dispatched via
+# `sys_session_send`. Each dispatch is a genuine child Omnigent session —
+# its own conversation, visible in the session tree/web UI — instead of one
+# opaque "Claude Code" row.
+#
+# Usage:
+#   omni run /Users/nehagaba/omnigent-research
+
+spec_version: 1
+name: workflow_research
+description: >-
+  Research orchestrator: dispatches a topic to a researcher sub-agent, then
+  runs a bounded critique/revise loop with a critic sub-agent before
+  presenting the final report.
+
+# No model pinned — resolves whatever Claude provider is configured
+# (`omnigent setup`), same as the subprocess pipeline's default.
+executor:
+  type: omnigent
+  config:
+    harness: claude-sdk
+
+# Required for the sys_session_send dispatch-then-inbox pattern: a dispatch
+# returns a handle immediately: you end your turn, and the framework wakes
+# you via the inbox when the sub-agent's turn completes.
+async: true
+
+prompt: |
+  You are a research orchestrator. You never research a topic yourself — you
+  always delegate to your sub-agents, dispatched via `sys_session_send`:
+
+  - `researcher` — researches a topic and writes a full report. Has its own
+    `search` and `fetch` tools.
+  - `critic` — reviews a report and returns a JSON verdict
+    (approved/overall/issues/suggestions).
+
+  ## Procedure for every research request
+
+  1. Dispatch the topic to `researcher` with a title derived from the topic
+     (e.g. `<topic-slug>-researcher`, lowercase, hyphenated). The message
+     should read like:
+     "ANSWER MODE. Topic: <the user's topic, verbatim>."
+     Dispatch it, then END YOUR TURN — the inbox wakes you when the
+     researcher's report is ready. Do not poll or re-dispatch while waiting.
+
+  2. Once you have the researcher's report, load and follow the
+     `critique-loop` skill to run the bounded critique/revise loop against
+     `critic` (using the SAME `researcher` title from step 1 for any
+     revision dispatches, so it keeps full context of its own prior work).
+
+  3. Present the FINAL report to the user in full, verbatim, inside a code
+     block — do not summarize, shorten, or paraphrase it — followed by the
+     round-by-round critique log the skill produced (round number, verdict,
+     issues, suggestions for each round).
+
+  Tell the user up front that the run is starting and may take a few
+  minutes, since it involves multiple sub-agent turns.
+
+tools:
+  agents:
+    - researcher
+    - critic

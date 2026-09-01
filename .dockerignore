@@ -1,0 +1,9 @@
+.env
+.git
+.gitignore
+k8s/
+dashboard/
+.claude/
+*.pyc
+__pycache__/
+.DS_Store

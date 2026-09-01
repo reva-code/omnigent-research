@@ -1,0 +1,88 @@
+# Don't apply this file directly with `kubectl apply -f` — the ${DASHBOARD_IMAGE}
+# placeholder below needs to be substituted with wherever YOU pushed this
+# image first (see ../deploy.sh and ../README.md for the full independent-
+# deploy walkthrough). Quick manual version, if not using the script:
+#   export DASHBOARD_IMAGE=your-registry/omnigent-dashboard:latest
+#   envsubst < deployment.yaml | kubectl apply -f -
+#
+# Before applying: create the Secret with YOUR OWN credentials (Langfuse
+# keys + your own Omnigent login), from your own filled-in .env — never
+# committed as plain YAML:
+#
+#   kubectl create namespace omnigent-research --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl create secret generic langfuse-creds \
+#     --from-env-file=../.env \
+#     -n omnigent-research
+#
+# Then: kubectl apply -f dashboard-rbac.yaml && envsubst < deployment.yaml | kubectl apply -f - && kubectl apply -f service.yaml
+#
+# Note the Secret's name (langfuse-creds) predates the Omnigent login being
+# added to it too — kept as-is rather than renamed, since renaming it here
+# would just be churn (still just "the Secret with .env's contents").
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: omnigent-dashboard
+  namespace: omnigent-research
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: omnigent-dashboard
+  template:
+    metadata:
+      labels:
+        app: omnigent-dashboard
+    spec:
+      # Grants the /start endpoint's `kubectl exec` calls just enough RBAC
+      # to find and exec into the omnigent-server pod — see
+      # k8s/dashboard-rbac.yaml for exactly what this account can do (and,
+      # just as important, what it can't).
+      serviceAccountName: dashboard-sa
+      containers:
+        - name: dashboard
+          image: ${DASHBOARD_IMAGE}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8865
+          env:
+            # Omnigent now runs IN this cluster too (k8s/omnigent-deployment.yaml
+            # + k8s/omnigent-service.yaml) — real in-cluster Service DNS,
+            # no more host.docker.internal bridge needed. <service>.<namespace>.svc.cluster.local
+            # is Kubernetes' own standard DNS form; the short name
+            # "omnigent-server" alone would also resolve within the same
+            # namespace, spelled out in full here to be unambiguous.
+            - name: OMNIGENT_API
+              value: "http://omnigent-server.omnigent-research.svc.cluster.local:6767"
+            # server.py defaults to binding 127.0.0.1 only (deliberate,
+            # loopback-only default for the plain local-dev case, since
+            # this server has no auth). Inside a pod, that only accepts
+            # connections from within the container itself — confirmed
+            # directly: the readiness/liveness probes below failed with
+            # "connection refused" against the pod's real IP until this
+            # was set.
+            - name: DASHBOARD_HOST
+              value: "0.0.0.0"
+            # Read by _trigger_research()'s kubectl calls — fed from the
+            # downward API rather than hardcoded, so this stays correct if
+            # the namespace is ever renamed without touching server.py.
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          envFrom:
+            - secretRef:
+                name: langfuse-creds
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8865
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8865
+            initialDelaySeconds: 5
+            periodSeconds: 15

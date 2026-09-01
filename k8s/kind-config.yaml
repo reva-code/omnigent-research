@@ -1,0 +1,19 @@
+# kind cluster config — ONLY needed for local Mac/Docker Desktop dev/testing.
+# Not needed on a real cluster (a cloud VM running k3s, or a managed
+# GKE/EKS/AKS cluster): those expose a Service's NodePort on the node's own
+# real network interface automatically. This file exists purely because
+# `kind` runs the whole "cluster" inside Docker's own isolated network, so
+# by default nothing outside that Docker network (not even other machines on
+# your Mac's LAN) can reach a NodePort — this extraPortMappings block is
+# what bridges that gap, mapping container port 30080 (where the
+# dashboard's NodePort Service listens) through to the same port on the Mac
+# itself. If you're deploying to a real VM/cloud cluster instead of `kind`,
+# skip this file entirely — see ../README.md.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 30080
+        protocol: TCP
